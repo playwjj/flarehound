@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func write(t *testing.T, body string) string {
@@ -33,6 +34,13 @@ func TestDefaultsApplied(t *testing.T) {
 	if c.IntradayOffset().Minutes() != 7 || c.Report.Language != "en" || c.Location == nil {
 		t.Error("schedule/report defaults")
 	}
+	if c.GapRepairSpan() != 7*24*time.Hour {
+		t.Errorf("gap repair default %s", c.GapRepairSpan())
+	}
+	off, err := Load(write(t, `{"cloudflare":{"zones":[`+zone+`]},"archive":{"gap_repair_days":0}}`))
+	if err != nil || off.GapRepairSpan() != 0 {
+		t.Errorf("gap_repair_days 0 must turn repair off: %v", err)
+	}
 }
 
 func TestSecretsFromEnvOnly(t *testing.T) {
@@ -59,6 +67,7 @@ func TestValidation(t *testing.T) {
 		"bad lang":        `{"cloudflare":{"zones":[` + zone + `]},"report":{"language":"fr"}}`,
 		"bad path":        `{"cloudflare":{"zones":[` + zone + `]},"path_rules":[{"path":"login"}]}`,
 		"foreign host":    `{"cloudflare":{"zones":[{"zone_id":"` + strings.Repeat("a", 32) + `","name":"example.com","waf_audit":{"hosts":["www.other.org"]}}]}}`,
+		"repair days":     `{"cloudflare":{"zones":[` + zone + `]},"archive":{"gap_repair_days":31}}`,
 		"zone path":       `{"cloudflare":{"zones":[{"zone_id":"` + strings.Repeat("a", 32) + `","name":"example.com","waf_audit":{"sensitive_paths":["wp-admin"]}}]}}`,
 	} {
 		if _, err := Load(write(t, body)); err == nil {

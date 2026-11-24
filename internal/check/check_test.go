@@ -381,6 +381,9 @@ func withStore(t *testing.T, r *Runner) *store.Store {
 	t.Cleanup(func() { st.Close() })
 	r.Store = st
 	r.Cfg.Archive.HourlyRetentionDays = 400
+	if r.Sleep == nil { // rounds pace their gap repair: no real waits in tests
+		r.Sleep = func(context.Context, time.Duration) error { return nil }
+	}
 	return st
 }
 
@@ -491,6 +494,74 @@ func TestBackfill(t *testing.T) {
 	}
 	if len(api.reads) != 0 {
 		t.Fatalf("re-fetched %d archived windows", len(api.reads))
+	}
+}
+
+// TestRoundRepairsGaps: hours whose rounds never ran are refilled after
+// the next round, newest first, at most repairMax per round and paced;
+// the newest repairSkip is left alone; a restart (window already
+// evaluated) repairs too; filled hours are not fetched again.
+func TestRoundRepairsGaps(t *testing.T) {
+	cfg := testConfig(t)
+	api := &fakeAPI{windows: map[time.Time]*window{}, reads: map[time.Time]int{}}
+	from := time.Date(2026, 11, 17, 8, 0, 0, 0, time.UTC)
+	now := from.Add(67 * time.Minute) // round: 08:00–09:00
+	var slept int
+	r := &Runner{API: api, Cfg: cfg, Sender: &sink{}, Now: func() time.Time { return now },
+		Sleep: func(context.Context, time.Duration) error { slept++; return nil }}
+	st := withStore(t, r)
+	zone := cfg.Cloudflare.Zones[0]
+	for h := -1; h < 24*8; h++ {
+		api.windows[from.Add(-time.Duration(h)*time.Hour)] = normal()
+	}
+	has := func(t0 time.Time) bool {
+		_, ok, err := st.Snapshot(zone.ZoneID, store.Hour, t0)
+		return err == nil && ok
+	}
+	hour := func(h int) time.Time { return from.Add(-time.Duration(h) * time.Hour) }
+	if err := r.Intraday(context.Background(), zone); err != nil {
+		t.Fatal(err)
+	}
+	if has(hour(1)) {
+		t.Fatal("07:00 ended under 2 hours ago: left to the rounds")
+	}
+	// 06:00 back, skipping yesterday 08:00 (the round's baseline window).
+	if !has(hour(2)) || !has(hour(2+repairMax)) || has(hour(3+repairMax)) {
+		t.Fatalf("want %d gaps filled from 06:00 back", repairMax)
+	}
+	if slept != repairMax-1 {
+		t.Fatalf("paced %d times, want %d", slept, repairMax-1)
+	}
+	// Restart in the same hour: the round is skipped, repair continues.
+	api.reads = map[time.Time]int{}
+	if err := r.Intraday(context.Background(), zone); err != nil {
+		t.Fatal(err)
+	}
+	if api.reads[hour(2)] != 0 || api.reads[from] != 0 {
+		t.Fatal("re-fetched an archived window")
+	}
+	if !has(hour(3 + repairMax)) {
+		t.Fatal("a skipped round must still repair")
+	}
+	gaps, err := ArchiveGaps(st, cfg, zone, cfapi.AllCaps(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 7 days back from 09:00 is 168 windows; the round's own two, 07:00
+	// (too recent) and 2×48 repaired are not gaps.
+	if want := 168 - 2 - 1 - 2*repairMax; len(gaps) != want {
+		t.Fatalf("%d gaps left, want %d", len(gaps), want)
+	}
+	// A plan keeping one day of request analytics: older hours are not gaps.
+	short := cfapi.Caps{Probed: true, HTTPMaxAge: 24 * time.Hour}
+	if gaps, _ := ArchiveGaps(st, cfg, zone, short, now); len(gaps) != 0 {
+		t.Fatalf("gaps beyond retention: %v", gaps)
+	}
+	// Off.
+	zero := 0
+	cfg.Archive.GapRepairDays = &zero
+	if gaps, _ := ArchiveGaps(st, cfg, zone, cfapi.AllCaps(), now); gaps != nil {
+		t.Fatal("gap_repair_days 0 still repairs")
 	}
 }
 

@@ -313,7 +313,7 @@ func TestCapabilitiesFirewallFields(t *testing.T) {
 			return
 		}
 		io.WriteString(w, `{"data":{"viewer":{"zones":[{"settings":{
-			"httpRequestsAdaptiveGroups":{"enabled":true,"availableFields":["dimensions_clientAsn"]},
+			"httpRequestsAdaptiveGroups":{"enabled":true,"availableFields":["dimensions_clientAsn"],"notOlderThan":691200},
 			"firewallEventsAdaptiveGroups":{"enabled":true,"notOlderThan":2592000}}}]}}}`)
 	}))
 	t.Cleanup(srv.Close)
@@ -321,6 +321,13 @@ func TestCapabilitiesFirewallFields(t *testing.T) {
 	caps, err := c.Capabilities(context.Background(), "zone")
 	if err != nil || !caps.HasDim(DimASN) || !caps.HasFirewallDim("clientAsn") || caps.HasFirewallDim("clientRefererHost") {
 		t.Fatalf("caps: %+v %v (queries %v)", caps, err, queries)
+	}
+	if caps.HTTPMaxAge != 8*24*time.Hour {
+		t.Fatalf("HTTP retention %s, want 8 days", caps.HTTPMaxAge)
+	}
+	now := time.Date(2026, 11, 24, 14, 55, 0, 0, time.UTC)
+	if got := caps.HTTPFrom(now.Add(-30*24*time.Hour), now); !got.Equal(time.Date(2026, 11, 16, 16, 0, 0, 0, time.UTC)) {
+		t.Fatalf("HTTPFrom = %s", got)
 	}
 	if len(queries) != 2 || strings.Contains(queries[0], "firewallEventsAdaptiveGroups{enabled notOlderThan availableFields") {
 		t.Fatalf("the main probe must not depend on the firewall field list: %v", queries)

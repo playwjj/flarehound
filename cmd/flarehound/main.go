@@ -115,10 +115,8 @@ func main() {
 			log.Fatal("-backfill needs the archive (archive.disabled is true)")
 		}
 		for _, zone := range cfg.Cloudflare.Zones {
-			// ~1 query per second keeps well inside the GraphQL rate limit.
-			queries := 5 + len(zone.Workers) + len(cfg.PathRules)
-			pace := time.Duration(queries) * time.Second
-			log.Printf("zone %s: backfilling %d days, ~%d queries per window, ~%s total", zone.Name, *backfill, queries,
+			pace := runner.BackfillPace(zone)
+			log.Printf("zone %s: backfilling %d days, ~%d queries per window, ~%s total", zone.Name, *backfill, int(pace/time.Second),
 				(time.Duration(*backfill*24) * pace).Round(time.Minute))
 			if err := runner.Backfill(ctx, zone, *backfill, pace); err != nil {
 				log.Fatalf("zone %s: %v", zone.Name, err)
@@ -228,11 +226,9 @@ func main() {
 		}
 		log.Printf("next %s run at %s", kind, next.In(cfg.Location).Format(time.RFC3339))
 		sw.setNext(next)
-		select {
-		case <-ctx.Done():
+		if !waitUntil(ctx, next) {
 			log.Printf("shutting down")
 			return
-		case <-time.After(time.Until(next)):
 		}
 		applySettings()
 		// When both fall on the same minute, run both: intraday first.
@@ -243,6 +239,28 @@ func main() {
 			forEachZone("daily", runner.Daily)
 		} else {
 			intraday()
+		}
+	}
+}
+
+// waitUntil sleeps until the wall clock reaches t (false: ctx ended).
+// A single timer would count time the process was running: on a host
+// that sleeps or freezes, a round due during the sleep would fire up to an
+// interval late after waking. Short steps against the wall clock catch up
+// within wakeStep instead.
+const wakeStep = 30 * time.Second
+
+func waitUntil(ctx context.Context, t time.Time) bool {
+	t = t.Round(0) // drop the monotonic reading: compare wall clocks
+	for {
+		left := time.Until(t)
+		if left <= 0 {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(min(left, wakeStep)):
 		}
 	}
 }

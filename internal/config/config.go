@@ -333,6 +333,10 @@ type Config struct {
 		Disabled            bool   `json:"disabled"`
 		File                string `json:"file"`                  // default: <data dir>/archive.db
 		HourlyRetentionDays int    `json:"hourly_retention_days"` // default 400 (~13 months)
+		// GapRepairDays is how far back each round looks for hours missing
+		// from the archive (rounds that did not run) and refills them from
+		// Cloudflare. nil: 7; 0: off; at most 30.
+		GapRepairDays *int `json:"gap_repair_days"`
 	} `json:"archive"`
 
 	Console Console `json:"console"`
@@ -634,7 +638,22 @@ func (c *Config) resolve() error {
 	if c.Archive.HourlyRetentionDays < 30 {
 		return fmt.Errorf("config: archive.hourly_retention_days must be >= 30 (the long baseline needs 28 days)")
 	}
+	if d := c.Archive.GapRepairDays; d != nil && (*d < 0 || *d > 30) {
+		return fmt.Errorf("config: archive.gap_repair_days must be 0..30 (0 turns gap repair off; Cloudflare keeps ~31 days)")
+	}
 	return nil
+}
+
+// GapRepairSpan is how far back archive gap repair reaches (0: off).
+func (c *Config) GapRepairSpan() time.Duration {
+	if c.Archive.Disabled {
+		return 0
+	}
+	d := 7
+	if c.Archive.GapRepairDays != nil {
+		d = *c.Archive.GapRepairDays
+	}
+	return time.Duration(d) * 24 * time.Hour
 }
 
 // NeverBlock returns the user allowlist as prefixes.

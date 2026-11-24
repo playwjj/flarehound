@@ -78,7 +78,8 @@
   "archive": {
     "disabled": false,
     "file": "data/archive.db",
-    "hourly_retention_days": 400
+    "hourly_retention_days": 400,
+    "gap_repair_days": 7
   },
   "geoip": {
     "country_db": ""

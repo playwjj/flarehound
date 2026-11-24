@@ -571,6 +571,9 @@ func (r *Runner) Intraday(ctx context.Context, zone config.Zone) error {
 	if err != nil {
 		return fmt.Errorf("state: %w", err)
 	}
+	// Last, so the round's own message is never delayed by it; also after
+	// a failed or skipped round (a restart: the window is already done).
+	defer r.repairGaps(ctx, zone)
 	if !st.LastWindow.IsZero() && !w.To.After(st.LastWindow) {
 		log.Printf("zone %s: window %s already evaluated, skipping", zone.Name, w)
 		return nil
@@ -1109,18 +1112,8 @@ func (r *Runner) Backfill(ctx context.Context, zone config.Zone, days int, pace 
 			continue
 		}
 		started := time.Now()
-		m, err := r.fetch(ctx, zone, w, baselineTop)
-		if err != nil {
+		if err := r.archiveWindow(ctx, zone, w); err != nil {
 			return fmt.Errorf("backfill %s (after %d windows): %w", w, done, err)
-		}
-		if err := r.Store.PutSnapshot(zone.ZoneID, store.Hour, w.From, w.To, store.Snapshot{Metrics: m}); err != nil {
-			return err
-		}
-		if err := r.Store.TouchFaces(zone.ZoneID, store.DimUA, m.TopUA, w.From); err != nil {
-			return err
-		}
-		if err := r.Store.TouchFaces(zone.ZoneID, store.DimASN, m.TopASN, w.From); err != nil {
-			return err
 		}
 		done++
 		if done%24 == 0 {
@@ -1135,6 +1128,110 @@ func (r *Runner) Backfill(ctx context.Context, zone config.Zone, days int, pace 
 	}
 	log.Printf("zone %s: backfill finished: %d windows fetched, %d already archived", zone.Name, done, skipped)
 	return nil
+}
+
+// BackfillPace is the wait per backfilled window: ~1 query per second
+// keeps well inside the GraphQL rate limit.
+func (r *Runner) BackfillPace(zone config.Zone) time.Duration {
+	return time.Duration(5+len(zone.Workers)+len(r.Cfg.PathRules)) * time.Second
+}
+
+// archiveWindow fetches one window's headline metrics and archives them
+// (no breakdowns: those exist only for windows a round evaluated).
+func (r *Runner) archiveWindow(ctx context.Context, zone config.Zone, w schedule.Window) error {
+	m, err := r.fetch(ctx, zone, w, baselineTop)
+	if err != nil {
+		return err
+	}
+	if err := r.Store.PutSnapshot(zone.ZoneID, store.Hour, w.From, w.To, store.Snapshot{Metrics: m}); err != nil {
+		return err
+	}
+	if err := r.Store.TouchFaces(zone.ZoneID, store.DimUA, m.TopUA, w.From); err != nil {
+		return err
+	}
+	return r.Store.TouchFaces(zone.ZoneID, store.DimASN, m.TopASN, w.From)
+}
+
+// Gap repair: a round archives only the window it evaluates, so a round
+// that did not run (process down, host asleep) or failed half way leaves
+// that hour missing for good — a break in the console's charts and a
+// sample short in the long baseline. Each round therefore refills, newest
+// first, the missing windows of the last archive.gap_repair_days (default
+// 7) with their core metrics, paced like -backfill, at most repairMax
+// windows and repairBudget of time per round; the rest heals over the
+// following rounds. Windows that ended less than repairSkip ago are left
+// to the rounds (analytics still arriving), and windows older than the
+// zone's plan keeps are not tried.
+const (
+	repairMax    = 48
+	repairBudget = 8 * time.Minute
+	repairSkip   = 2 * time.Hour
+)
+
+// ArchiveGaps lists the windows gap repair would refill, newest first.
+// It reads the local archive only.
+func ArchiveGaps(st *store.Store, cfg *config.Config, zone config.Zone, caps cfapi.Caps, now time.Time) ([]schedule.Window, error) {
+	span := cfg.GapRepairSpan()
+	if st == nil || span <= 0 {
+		return nil, nil
+	}
+	step := cfg.IntradayInterval()
+	latest := schedule.IntradayWindow(now, step, cfg.IntradayOffset())
+	earliest := caps.HTTPFrom(latest.To.Add(-span), now)
+	// Not past the prune cut point either: a refilled hour there would be
+	// pruned again by the same round.
+	if keep := now.Add(-time.Duration(cfg.Archive.HourlyRetentionDays) * 24 * time.Hour); cfg.Archive.HourlyRetentionDays > 0 && earliest.Before(keep) {
+		earliest = keep.Truncate(step).Add(step)
+	}
+	pts, err := st.HourSeries(zone.ZoneID, earliest, latest.To)
+	if err != nil {
+		return nil, err
+	}
+	have := make(map[int64]bool, len(pts))
+	for _, p := range pts {
+		have[p.From.Unix()] = true
+	}
+	var out []schedule.Window
+	for g := latest; !g.From.Before(earliest); g = g.Shift(-step) {
+		if now.Sub(g.To) >= repairSkip && !have[g.From.Unix()] {
+			out = append(out, g)
+		}
+	}
+	return out, nil
+}
+
+func (r *Runner) repairGaps(ctx context.Context, zone config.Zone) {
+	if r.Store == nil || r.DryRun {
+		return
+	}
+	gaps, err := ArchiveGaps(r.Store, r.Cfg, zone, r.Caps(ctx, zone), r.now())
+	if err != nil {
+		log.Printf("zone %s: archive gaps: %v", zone.Name, err)
+		return
+	}
+	if len(gaps) == 0 {
+		return
+	}
+	pace := r.BackfillPace(zone)
+	started := time.Now()
+	filled := 0
+	for _, g := range gaps {
+		if filled >= repairMax || time.Since(started) > repairBudget {
+			break
+		}
+		if filled > 0 && r.sleep(ctx, pace) != nil {
+			break
+		}
+		if err := r.archiveWindow(ctx, zone, g); err != nil {
+			log.Printf("zone %s: archive gap %s not filled: %v", zone.Name, g, err)
+			break // the API is struggling: the next round tries again
+		}
+		filled++
+	}
+	if filled > 0 {
+		log.Printf("zone %s: archive gaps filled: %d window(s), %s back to %s; %d left for the next rounds", zone.Name, filled,
+			gaps[0].From.In(r.Cfg.Location).Format("01-02 15:04"), gaps[filled-1].From.In(r.Cfg.Location).Format("01-02 15:04"), len(gaps)-filled)
+	}
 }
 
 // saveASNNames keeps registered ASN names in the archive (best effort).

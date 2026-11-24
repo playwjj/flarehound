@@ -504,6 +504,9 @@ type Caps struct {
 	// FirewallMaxAge is how far back firewall events can be queried
 	// (notOlderThan; 0 = unknown). Queries reaching further are rejected.
 	FirewallMaxAge time.Duration
+	// HTTPMaxAge is how far back the HTTP requests dataset can be queried
+	// (notOlderThan; 0 = unknown) — what archive gap repair can reach.
+	HTTPMaxAge time.Duration
 	// FirewallFields is the firewall dataset's availableFields (empty:
 	// not reported, everything is assumed available).
 	FirewallFields map[string]bool
@@ -518,14 +521,23 @@ const retentionMargin = 15 * time.Minute
 // zone retains (the dataset rejects windows starting earlier). Zero
 // retention (unknown) leaves from unchanged.
 func (c Caps) FirewallFrom(from, now time.Time) time.Time {
-	if c.FirewallMaxAge <= 0 {
+	return clampFrom(c.FirewallMaxAge, from, now)
+}
+
+// HTTPFrom clamps the start of an HTTP-requests window the same way.
+func (c Caps) HTTPFrom(from, now time.Time) time.Time {
+	return clampFrom(c.HTTPMaxAge, from, now)
+}
+
+func clampFrom(maxAge time.Duration, from, now time.Time) time.Time {
+	if maxAge <= 0 {
 		return from
 	}
 	// Rounded up to the next full hour: the retention edge has been seen
 	// to be enforced on hour boundaries (a window a few minutes past the
 	// edge was rejected even though it was inside notOlderThan by the
 	// clock).
-	earliest := now.Add(-c.FirewallMaxAge + retentionMargin)
+	earliest := now.Add(-maxAge + retentionMargin)
 	if t := earliest.Truncate(time.Hour); t.Before(earliest) {
 		earliest = t.Add(time.Hour)
 	}
@@ -608,7 +620,7 @@ func (c Caps) HasDim(dim string) bool {
 
 // Capabilities probes the zone's dataset settings.
 func (c *Client) Capabilities(ctx context.Context, zoneID string) (Caps, error) {
-	q := fmt.Sprintf(`{viewer{zones(filter:{zoneTag:%s}){settings{httpRequestsAdaptiveGroups{enabled availableFields}firewallEventsAdaptiveGroups{enabled notOlderThan}}}}}`, quote(zoneID))
+	q := fmt.Sprintf(`{viewer{zones(filter:{zoneTag:%s}){settings{httpRequestsAdaptiveGroups{enabled availableFields notOlderThan}firewallEventsAdaptiveGroups{enabled notOlderThan}}}}}`, quote(zoneID))
 	body, _ := json.Marshal(map[string]string{"query": q})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(body))
 	if err != nil {
@@ -629,6 +641,7 @@ func (c *Client) Capabilities(ctx context.Context, zoneID string) (Caps, error) 
 						HTTP struct {
 							Enabled         bool     `json:"enabled"`
 							AvailableFields []string `json:"availableFields"`
+							NotOlderThan    int64    `json:"notOlderThan"` // seconds
 						} `json:"httpRequestsAdaptiveGroups"`
 						Firewall struct {
 							Enabled      bool  `json:"enabled"`
@@ -653,7 +666,8 @@ func (c *Client) Capabilities(ctx context.Context, zoneID string) (Caps, error) 
 	}
 	st := out.Data.Viewer.Zones[0].Settings
 	caps := Caps{HTTPFields: map[string]bool{}, FirewallEnabled: st.Firewall.Enabled, Probed: true,
-		FirewallMaxAge: time.Duration(st.Firewall.NotOlderThan) * time.Second}
+		FirewallMaxAge: time.Duration(st.Firewall.NotOlderThan) * time.Second,
+		HTTPMaxAge:     time.Duration(st.HTTP.NotOlderThan) * time.Second}
 	for _, f := range st.HTTP.AvailableFields {
 		caps.HTTPFields[f] = true
 	}

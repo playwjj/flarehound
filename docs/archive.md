@@ -44,6 +44,18 @@ flarehound -config config.json -backfill 28
 - Backfilled windows contain the core metrics and Top lists only.
 - Pacing: about one query per second; each window costs `5 + number of Workers + number of path_rules` queries, so expect about an hour per zone for 28 days. The log prints the estimate and progress.
 
+### Automatic gap repair
+
+Each round archives the hour it evaluates. If a round did not run (process stopped, host asleep or frozen) or failed half way, that hour would stay empty for good — a break in the console's charts and one sample fewer in the 28-day baseline. So after each round (also after a skipped or failed one, and right after a restart) FlareHound refills the missing hours of the last `archive.gap_repair_days` (default 7) from Cloudflare:
+
+- **Newest first**, at most **48 hours per round** and about 8 minutes, paced like `-backfill`, after the round's own message. A longer outage heals over the following rounds.
+- **The newest 2 hours are left alone**: their analytics may still be arriving; the rounds and the next repairs take them.
+- **Not beyond what the plan keeps**: the zone's request-analytics retention is read with its capabilities, and older hours are not tried.
+- **Core metrics only**, the same queries as a round (totals, origin errors, Top UA / ASN) — no IP board or path breakdown, like backfilled hours. Alerts are never reconstructed: a gap has no alert history.
+- The log says `archive gaps filled: N window(s), … ; M left for the next rounds`; `flarehound doctor` shows how many hours are missing per zone. `"gap_repair_days": 0` turns it off; older gaps: `-backfill`.
+
+The watch also schedules its rounds against the wall clock (checked every 30 seconds), so after the host wakes up the overdue round runs within half a minute instead of up to an interval late.
+
 ## Calibration
 
 FlareHound reads Cloudflare's **adaptive** analytics (`httpRequestsAdaptiveGroups`), which are sampled and also count Worker subrequests and cache operations. The dashboard's totals (`httpRequests1dGroups`) do not. Expect FlareHound's numbers to be higher. All thresholds are in FlareHound's (adaptive) units — compare alerts with alerts, never with the dashboard.

@@ -176,6 +176,7 @@ FlareHound 读取一个 JSON 文件（`-config`，默认 `config.json`）。除�
 | `archive.disabled` | bool | `false` | 关闭本地 SQLite 归档。`-backfill`、`block --for` 和规则变更命令都需要归档。 |
 | `archive.file` | string | `<data dir>/archive.db` | 归档路径。 |
 | `archive.hourly_retention_days` | int | `400` | 小时快照（约 13 个月）、已归档告警以及此后未再出现的新面孔的保留天数。最小 30。每日快照、封锁日志和规则备份 / 变更永久保留。见 [磁盘空间](archive.md#disk-space)。 |
+| `archive.gap_repair_days` | int | `7` | 每轮回头补多少天内归档缺失的小时（没跑的轮次：主机休眠、进程停止），从最新的开始，每轮最多 48 个。`0` 关闭；最大 30。见 [自动补缺](archive.md#gap-repair)。 |
 
 ## geoip {#geoip}
 

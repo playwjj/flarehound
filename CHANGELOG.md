@@ -2,6 +2,12 @@
 
 All notable changes to FlareHound. Versions follow [semantic versioning](https://semver.org/); every `v*` tag publishes multi-arch Docker images (`linux/amd64`, `linux/arm64`).
 
+## v1.26.0 — 2026-11-24
+
+- **The archive repairs its own gaps.** A round archives only the hour it evaluates, so an hour whose round did not run (process stopped, host asleep or frozen) or failed half way stayed empty for good — the broken lines in the console's "last 48 hours" and "last hours vs yesterday" charts, and one sample fewer in the 28-day baseline on any host that is not always on. After each round — also a skipped or failed one, and right after a restart — FlareHound now refills the missing hours of the last `archive.gap_repair_days` (new, default 7, `0` off, at most 30) with their core metrics: newest first, at most 48 per round and about 8 minutes, paced like `-backfill`, after the round's own message. The newest 2 hours are left to the rounds (analytics still arriving), and hours older than the zone's plan keeps request analytics are not tried (the retention is now read with the zone's capabilities). Alerts are never reconstructed. The log says how many were filled and how many are left; `flarehound doctor` shows the request-analytics retention and the missing hours per zone.
+- **Rounds follow the wall clock.** The watch waited for its next round with a single timer, which counts time the process was running: on a host that sleeps or freezes, the round due during the sleep could run up to an interval late after waking. It now checks the wall clock every 30 seconds, so the overdue round runs within half a minute.
+- `-backfill` and gap repair share one fetch-and-archive path and one pacing rule. Docs: archive (automatic gap repair), configuration, CLI (`doctor`).
+
 ## v1.25.0 — 2026-11-20
 
 - **The rule simulator speaks plainly in Chinese**, in the vocabulary of v1.23.0 / v1.24.0 — CLI, console and block review alike: 毛命中 → 总匹配, 豁免 / 豁免拆分 → 规则自带的例外（被例外放过）, 净新增（可拦） → 新增拦截, 上界 / 下界 → 最多值 / 最少值, 不可评估 → 无法计算, 子项标注 → 逐项说明, 构成拆分 → 匹配到的都是谁, 置信 → 可信度, 裁决 → 结论, 窗口 → 时间, 未落定 → 还没到齐, 空 UA 条目（Worker 内部记账） → 没有标识的请求（Worker 内部记录）; the footer counts "queries to Cloudflare" instead of GraphQL queries. The block-effect line reads "预测新增拦截". English is unchanged (gross, net new and upper bound are the usual terms).

@@ -176,6 +176,7 @@ With several zones, each zone probes only the `waf_audit.hosts` that belong to i
 | `archive.disabled` | bool | `false` | Turn the local SQLite archive off. `-backfill`, `block --for` and the rule-change commands need it. |
 | `archive.file` | string | `<data dir>/archive.db` | Archive path. |
 | `archive.hourly_retention_days` | int | `400` | Days to keep hourly snapshots (about 13 months), archived alerts and faces not seen since. Minimum 30. Daily snapshots, the block log and rule backups/changes are kept forever. See [disk space](archive.md#disk-space). |
+| `archive.gap_repair_days` | int | `7` | How far back each round refills hours missing from the archive (rounds that did not run: host asleep, process stopped), newest first, up to 48 per round. `0` turns it off; at most 30. See [automatic gap repair](archive.md#automatic-gap-repair). |
 
 ## geoip
 

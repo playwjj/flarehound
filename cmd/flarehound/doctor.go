@@ -109,6 +109,7 @@ func runDoctor(ctx context.Context, cfg *config.Config, cfgPath string, out io.W
 	}
 
 	type capRow struct{ feature, status string }
+	zoneCaps := map[string]cfapi.Caps{} // for the archive gap count below
 	for _, z := range cfg.Cloudflare.Zones {
 		d.head(fmt.Sprintf("Zone %s (%s)", z.Name, z.ZoneID))
 		w := schedule.IntradayWindow(time.Now(), cfg.IntradayInterval(), cfg.IntradayOffset())
@@ -136,7 +137,12 @@ func runDoctor(ctx context.Context, cfg *config.Config, cfgPath string, out io.W
 					fw += fmt.Sprintf(", kept %.0f day(s)", caps.FirewallMaxAge.Hours()/24)
 				}
 			}
-			d.ok("plan capabilities: ASN breakdown %s; firewall events %s", asn, fw)
+			zoneCaps[z.ZoneID] = caps
+			kept := ""
+			if caps.HTTPMaxAge > 0 {
+				kept = fmt.Sprintf("; request analytics kept %.0f day(s)", caps.HTTPMaxAge.Hours()/24)
+			}
+			d.ok("plan capabilities: ASN breakdown %s; firewall events %s%s", asn, fw, kept)
 		}
 		if watch == "✓" {
 			switch st, err := read.OriginStats(ctx, z.ZoneID, w.From, w.To); {
@@ -271,6 +277,7 @@ func runDoctor(ctx context.Context, cfg *config.Config, cfgPath string, out io.W
 					span = fmt.Sprintf("since %s (%.0f days)", s.Oldest.In(cfg.Location).Format("2006-01-02"), now.Sub(s.Oldest).Hours()/24)
 				}
 				d.ok("archive %s: %d hourly + %d daily snapshots, %s; %d alerts recorded", z.Name, s.Hours, s.Days, span, s.Alerts)
+				doctorGaps(d, st, cfg, z, zoneCaps[z.ZoneID], now)
 				doctorMaturity(d, st, cfg, z)
 			}
 			st.Close()
@@ -292,6 +299,25 @@ func runDoctor(ctx context.Context, cfg *config.Config, cfgPath string, out io.W
 	}
 	fmt.Fprintf(out, "\n%d problem(s) found.\n", d.problems)
 	return 1
+}
+
+// doctorGaps counts the hours gap repair will refill (rounds that did not
+// run). Unknown capabilities (probe failed) count against the full span.
+func doctorGaps(d *doctorOut, st *store.Store, cfg *config.Config, z config.Zone, caps cfapi.Caps, now time.Time) {
+	span := cfg.GapRepairSpan()
+	if span <= 0 {
+		return
+	}
+	gaps, err := check.ArchiveGaps(st, cfg, z, caps, now)
+	switch {
+	case err != nil:
+		d.bad("archive gaps %s: %v", z.Name, err)
+	case len(gaps) == 0:
+		d.ok("archive gaps %s: none in the last %.0f days", z.Name, span.Hours()/24)
+	default:
+		d.warn("archive gaps %s: %d window(s) missing in the last %.0f days (newest %s) — rounds refill them, up to 48 per round; a host that sleeps or stops leaves these",
+			z.Name, len(gaps), span.Hours()/24, gaps[0].From.In(cfg.Location).Format("01-02 15:04"))
+	}
 }
 
 // doctorMaturity shows, per zone, how many measured same-hour samples

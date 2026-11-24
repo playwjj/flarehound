@@ -44,6 +44,18 @@ flarehound -config config.json -backfill 28
 - 回填的窗口只包含核心指标和 Top 榜。
 - 节奏：大约每秒一次查询；每个窗口需要 `5 + Worker 数量 + path_rules 数量` 次查询，所以 28 天大约每个 zone 需要一小时。日志会打印预估时间和进度。
 
+### 自动补缺 {#gap-repair}
+
+每一轮只归档它评估的那个小时。如果某一轮没跑（进程停了、主机休眠或被冻结）或中途失败，这个小时就会永远空着——在 console 图表里表现为断线，28 天基线也少一个样本。所以每轮结束后（包括被跳过或失败的轮次，以及刚重启时），FlareHound 会从 Cloudflare 补上最近 `archive.gap_repair_days` 天（默认 7）里缺的小时：
+
+- **从最新的开始补**，每轮最多 **48 小时**、约 8 分钟，节奏和 `-backfill` 一样，并且在本轮的消息发出之后才补。停机更久的，后面几轮会陆续补齐。
+- **最近 2 小时不补**：那段数据可能还没到齐，留给正常轮次和之后的补缺。
+- **不超出套餐的保留期**：读取 zone 能力时一并读取请求分析数据的保留时长，更早的小时不会去试。
+- **只补核心指标**，和正常轮次同一组查询（总量、源站错误、Top UA / ASN）——和回填的一样，没有 IP 榜和路径拆分。告警不会被重建：空缺时段就是没有告警记录。
+- 日志会打印 `archive gaps filled: N window(s), … ; M left for the next rounds`；`flarehound doctor` 会显示每个 zone 还缺多少小时。`"gap_repair_days": 0` 可关闭；更早的空缺请用 `-backfill`。
+
+看守的轮次也改为按墙上时钟调度（每 30 秒核对一次），主机醒来后，过期的那一轮会在半分钟内运行，而不是最多晚一个间隔。
+
 ## 口径校准 {#calibration}
 
 FlareHound 读取的是 Cloudflare 的 **adaptive** 分析数据（`httpRequestsAdaptiveGroups`），它是抽样的，并且还会计入 Worker 子请求和缓存操作。面板上的总量（`httpRequests1dGroups`）不计这些。因此 FlareHound 的数字通常会更高。所有阈值都以 FlareHound（adaptive）的口径计——拿告警和告警比，永远不要拿去和面板比。
