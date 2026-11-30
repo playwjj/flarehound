@@ -2,16 +2,10 @@
 
 All notable changes to FlareHound. Versions follow [semantic versioning](https://semver.org/); every `v*` tag publishes multi-arch Docker images (`linux/amd64`, `linux/arm64`).
 
-## v1.27.0 — 2026-11-30
+## v1.27.1 — 2026-11-30
 
-- **Traffic composition: what the requests were.** Every total counted all requests, but whether to act depends on the make-up: a rise that is all 403s is knocking at the door, a rise that is all uncached 200s is the origin taking it. And a bare "200" count overstates real traffic — challenge pages and their `/cdn-cgi/` files answer 200, a Worker's Cache API bookkeeping answers 200 / 504 / 204, and a cache hit costs the origin nothing. Traffic is now split by edge status × cache status into five rows: **reached the origin** (200 with `dynamic` / `miss` / `expired` / `bypass`), **served from cache** (200 with `hit` / `stale` / `updating` / `revalidated`), **stopped at the wall** (403 / 429), **challenge round-trips** (200 under `/cdn-cgi/`) and **edge errors** (5xx — a hint only; origin health is still `originResponseStatus`); the rest (redirects, 404, …) is *other*, in the details. On Worker zones requests without a user agent are the Worker's cache bookkeeping: counted apart, in no row. No bare 200 total is shown anywhere.
-  - **Archived raw, classified when shown**: each hourly snapshot keeps the status × cache matrix (2 queries per hour, 3 on a Worker zone; rounds, `-backfill` and gap repair alike); a revised classification re-reads history. Hours archived before v1.27 stay blank — nothing is back-filled into them.
-  - **Daily report**: a *traffic composition* section (shares first, counts, previous day) and a conclusion line — "the extra traffic is mostly knocking at the door" when more than half is walled and the origin's row is flat, or "requests that reached the origin +X%" past the report's existing `dynamic_up_pct` line; a stacked bar in the e-mail. Kept on the daily snapshot.
-  - **Alerts**: a new network or user agent carries what its requests were — "What it was: in this window 98.9% stopped at the wall (403 / 429); reached the origin 0.2%" — and *Where it comes from* gives the zone's composition of the hour. Wording only: no threshold, state or suggestion changes, no block plans.
-  - **Console**: a *What the requests were* stacked-area card on the zone home — 48 h by hour or 30 days by day, counts or shares, event ticks, blank where an hour has none (never interpolated).
-  - **`flarehound composition`** `[--hours 24 | --date YYYY-MM-DD] [--asn N] [--ua TEXT] [--path P[,P…]]`: the zone or a slice against the same window a day earlier (read token).
-  - **`doctor`**: whether the newest archived hour carries the composition and how many of the last 7 days' hours do.
-  - Free zones get all of it (only the two status dimensions are needed). Multi-dimension groupings now name rows by every dimension ("200 dynamic"). Docs: new *Traffic composition* page; reports, console, CLI, archive.
+- Console: the zone home showed two "How this is counted" blocks (the composition curve's note and the page's own). They are one block again, the composition paragraph included only when the curve is shown; a test keeps it that way.
+- The v1.27.0 changelog entry appeared twice; once now.
 
 ## v1.27.0 — 2026-11-30
 
