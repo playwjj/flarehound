@@ -414,6 +414,9 @@ func TestServerFlow(t *testing.T) {
 			t.Fatalf("overview lacks %q", want)
 		}
 	}
+	if n := strings.Count(body, `<details class="how">`); n != 1 || !strings.Contains(body, "stacked by what they were") || !strings.Contains(body, "once settled") {
+		t.Fatalf("overview has %d \"how this is counted\" blocks, want one holding both notes", n)
+	}
 	_, body, _ = c.do("GET", "/?mix=share&mixby=day", nil, nil)
 	if !strings.Contains(body, ">100%</text>") || !strings.Contains(body, "30 days, by day</a>") {
 		t.Fatal("share-by-day view not rendered")

@@ -54,8 +54,8 @@
 {{.SVG}}
 <ul class="mixlegend">{{range .Legend}}<li><i class="sw s-{{.Row}}"></i>{{.Name}} <b>{{.Share}}</b></li>{{end}}</ul>
 <p class="legend">{{tf "mix_latest" .Latest}}{{if lt .Have .Points}} · {{tf "mix_gaps" .Have .Points}}{{end}}</p>
-</section>{{template "how" (t "mix_note")}}{{end}}
-{{template "how" (t "settled_note")}}
+</section>{{end}}
+{{template "hows" (list (t "settled_note") (and .Mix (t "mix_note")))}}
 {{template "snapform" .}}
 {{template "foot" .}}{{end}}
 

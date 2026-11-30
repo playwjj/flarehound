@@ -68,6 +68,7 @@
 {{end}}
 
 {{define "how"}}<details class="how"><summary>{{t "how_calc"}}</summary><p>{{.}}</p></details>{{end}}
+{{define "hows"}}<details class="how"><summary>{{t "how_calc"}}</summary>{{range .}}{{if .}}<p>{{.}}</p>{{end}}{{end}}</details>{{end}}
 
 {{define "snapform"}}{{if and (not .Snapshot) .SnapView .CanSnap}}
 <form class="inline snapform" method="post" action="/snapshots/create">
