@@ -354,7 +354,9 @@ func (c *Client) Top(ctx context.Context, zoneID string, from, to time.Time, dim
 		sort.SliceStable(out, func(i, j int) bool { return out[i].Count > out[j].Count })
 		return out, nil
 	}
-	return faces(rows, dim), nil
+	// Several dimensions ("edgeResponseStatus cacheStatus"): Name joins
+	// their values with a space ("200 dynamic").
+	return faces(rows, strings.Fields(dim)...), nil
 }
 
 // asnOf reads an ASN dimension value, which the API returns as a string

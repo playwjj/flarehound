@@ -36,6 +36,7 @@ flarehound -config config.json -backfill 28
 | `audit` | 只读 | [WAF 规则体检](audit.md) |
 | `calibrate [--days 7]` | 只读 | [口径校准](archive.md#calibration) |
 | `purpose [--hours 24] [--asn N]` | 只读 | [流量按用途](purpose.md)：整个 zone 或某个网络切片，对比前一天同时段 |
+| `composition [--hours 24 | --date YYYY-MM-DD] [--asn N] [--ua TEXT] [--path P[,P…]]` | 只读 | [流量成色](composition.md)：整个 zone 或某个切片（网络、访问者、路径），对比前一天同一时段 |
 | `simulate --expr EXPR [--action block|challenge] [--days 7|1] [--date YYYY-MM-DD] [--before N] [--json]` | 只读 | [规则模拟器](simulator.md)——用近期流量回放草稿规则；不改动任何东西 |
 | `block <ip|asn|country|ua> <value> […]` | 写 | [封锁](blocking.md) |
 | `unblock <ip|asn|country|ua> <value> [--yes]` | 写 | [封锁](blocking.md) |
@@ -59,7 +60,7 @@ flarehound -config config.json -backfill 28
 - 版本号以及配置是否通过校验；已配置的渠道；是否设置了心跳 URL；
 - 每个 zone：分析数据是否可达（附上一小时的请求数）、套餐能力（ASN 拆解、防火墙事件及其保留时长、请求分析数据的保留时长）、Worker 指标；
 - **能力矩阵**——小时级看守、WAF 规则体检、口径校准、一键封锁、规则变更、缓存规则——逐项 ✓ 或 ✗，**并指出缺少的权限**；
-- 最近评估过的窗口、任何未结束的异常、下一个小时轮次和日报时间、心跳距今时长、归档覆盖范围、归档中缺失、将由[自动补缺](archive.md#gap-repair)补上的小时数、每个较新指标的基线背后已测得的样本数（以及仍在基线积累中的指标还需多少天），以及发件箱中待发的消息；
+- 最近评估过的窗口、任何未结束的异常、下一个小时轮次和日报时间、心跳距今时长、归档覆盖范围、归档中缺失、将由[自动补缺](archive.md#gap-repair)补上的小时数、归档的小时是否带[流量成色](composition.md)（最新一个小时，以及过去 7 天中有多少小时带）、每个较新指标的基线背后已测得的样本数（以及仍在基线积累中的指标还需多少天），以及发件箱中待发的消息；
 - **存储**：数据目录里有什么——`archive.db`（及其 WAL）连同最早的小时快照，以及大规模清理是否会把空间归还给磁盘；`console.db`；JSONL 文件及其轮转副本；`charts/` 中的 PNG（数量、大小、最早时间）——这样缓慢的增长也能被看见；
 - [IP 归属地](configuration.md#geoip) 库：已加载（类型、构建日期、文件日期、网段数）、未找到（该功能关闭——不是问题），或存在但无法使用（✗）。
 
@@ -89,7 +90,8 @@ flarehound -config config.json -backfill 28
 | `--last` | 关 | `rules move` | 移到末尾。 |
 | `--disabled` | 关 | `rules add` | 创建为禁用状态。 |
 | `--enabled true|false` | — | `rules edit` | 启用或禁用。 |
-| `--path PATTERN` | — | `ratelimit add`、`cache add`、`rules add` | 带 `*` 通配符的路径模式，未给出 `--expr` 时转换为表达式。 |
+| `--path PATTERN` | — | `ratelimit add`、`cache add`、`rules add`、`composition` | 带 `*` 通配符的路径模式，未给出 `--expr` 时转换为表达式。`composition`：逗号分隔的多个模式，取并集。 |
+| `--ua TEXT` | — | `composition` | 某个访问者（UA）的切片（精确匹配）。 |
 | `--requests N` | `20` | `ratelimit add` | 每个 IP 每个周期的请求数。 |
 | `--period SECONDS` | `10` | `ratelimit add` | 计数周期。 |
 | `--timeout SECONDS` | `10` | `ratelimit add` | 处置持续时间。 |

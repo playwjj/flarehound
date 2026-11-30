@@ -37,6 +37,10 @@ const blockUsage = `Commands:
                                                    replay a draft rule against recent traffic (read token; changes nothing)
   flarehound purpose [--hours 24] [--asn N]        traffic by purpose (training, search, user-triggered, tools, mixed,
                                                    undeclared automation) for the zone or one network (read token)
+  flarehound composition [--hours 24 | --date YYYY-MM-DD] [--asn N] [--ua TEXT] [--path P[,P...]]
+                                                   traffic composition (reached the origin, served from cache, stopped at
+                                                   the wall, challenge round-trips, edge errors) for the zone or a slice,
+                                                   against the same window a day earlier (read token)
 
 Blocking commands (separate write token, see README):
 
@@ -50,7 +54,7 @@ Common flags: -config PATH, --zone NAME|ID (required when several zones are conf
 
 // subcommands lists the verbs main dispatches here.
 var subcommands = map[string]bool{"audit": true, "calibrate": true, "doctor": true, "health": true, "block": true, "unblock": true, "blocks": true, "enforce": true, "help": true,
-	"rules": true, "ratelimit": true, "cache": true, "simulate": true, "purpose": true}
+	"rules": true, "ratelimit": true, "cache": true, "simulate": true, "purpose": true, "composition": true}
 
 // splitArgs separates leading positionals from flags so flags may follow
 // the positionals ("block asn 207990 --for 24h").
@@ -123,7 +127,7 @@ func runSubcommand(ctx context.Context, cfgPath, verb string, args []string, red
 	fs.BoolVar(&rf.last, "last", false, "rules move: move to the end")
 	fs.BoolVar(&rf.disabled, "disabled", false, "rules add: create disabled")
 	fs.StringVar(&rf.enabled, "enabled", "", "rules edit: true or false")
-	fs.StringVar(&rf.path, "path", "", "ratelimit/cache add: path pattern (* wildcard)")
+	fs.StringVar(&rf.path, "path", "", "ratelimit/cache add: path pattern (* wildcard); composition: path patterns, comma-separated")
 	fs.StringVar(&rf.ttl, "ttl", "", "cache add: edge TTL (e.g. 4h, 1d)")
 	fs.IntVar(&rf.requests, "requests", 20, "ratelimit add: requests per period per IP")
 	fs.IntVar(&rf.period, "period", 10, "ratelimit add: period in seconds")
@@ -137,10 +141,11 @@ func runSubcommand(ctx context.Context, cfgPath, verb string, args []string, red
 	fs.StringVar(&rf.asns, "asns", "", "rules recipe: ASNs (comma-separated)")
 	fs.StringVar(&rf.header, "header", "", "rules recipe: secret header name")
 	fs.StringVar(&rf.secretEnv, "secret-env", "", "rules recipe: environment variable holding the secret header value")
-	simDate := fs.String("date", "", "simulate: one local day (YYYY-MM-DD) instead of the last --days")
+	simDate := fs.String("date", "", "simulate, composition: one local day (YYYY-MM-DD) instead of the last --days / --hours")
 	simJSON := fs.Bool("json", false, "simulate: print the report as JSON")
-	pHours := fs.Int("hours", 24, "purpose: the last N whole hours (1..168)")
-	pASN := fs.Int("asn", 0, "purpose: one network's slice of the traffic")
+	pHours := fs.Int("hours", 24, "purpose, composition: the last N whole hours (1..168)")
+	pASN := fs.Int("asn", 0, "purpose, composition: one network's slice of the traffic")
+	cUA := fs.String("ua", "", "composition: one user agent's slice of the traffic (exact)")
 	if err := fs.Parse(rest); err != nil {
 		return 2
 	}
@@ -245,6 +250,15 @@ func runSubcommand(ctx context.Context, cfgPath, verb string, args []string, red
 			}
 		}
 		return runPurpose(ctx, cfg, z, st, cfapi.New(cfg.APIToken), *pHours, *pASN, time.Now(), os.Stdout)
+	}
+
+	if verb == "composition" { // read-only: never touches the write token
+		z, err := pickZone(cfg, *zoneArg)
+		if err != nil {
+			return fail(err)
+		}
+		return runComposition(ctx, cfg, z, cfapi.New(cfg.APIToken), compositionArgs{hours: *pHours, date: *simDate,
+			asn: *pASN, ua: *cUA, paths: rf.path}, time.Now(), os.Stdout)
 	}
 
 	if verb == "simulate" { // read-only: never touches the write token

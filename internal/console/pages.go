@@ -65,6 +65,7 @@ type page struct {
 	Blocked     *Blocked
 	IPs         *IPBoard
 	Trend       template.HTML
+	Mix         *MixChart // the composition curve (zone home); nil: no composition archived yet
 	Dim         string
 	Faces       *NewFaces
 	Purpose     string // purpose filter of the UA lists ("" = all)
@@ -480,11 +481,25 @@ func (s *Server) buildView(ctx context.Context, view string, q url.Values) (stri
 			// Up to the end of the hour in progress, so a fresh block or
 			// alert is on the chart (its traffic point is simply not there yet).
 			to := s.Now().Truncate(time.Hour).Add(time.Hour)
+			var ticks []svgTick
 			if h, err := BuildHistory(s.Archive, z, to.Add(-48*time.Hour), to, s.eff().Thresholds.BaselineMinSamples); err == nil {
 				p.Chart = historyChart(h, s.Cfg.Location, 720, 200, false)
+				ticks = historyTicks(h, s.Cfg.Location)
 			} else {
 				log.Printf("console: overview chart: %v", err)
 			}
+			mode, by := mixParams(q.Get("mix"), q.Get("mixby"))
+			if m, ok := buildMix(s.Archive, z, s.Now(), s.Cfg.Location, string(s.lc(ctx)), mode, by, ticks); ok {
+				p.Mix = m
+			}
+			sp := url.Values{"z": {z.Name}}
+			if mode != mixAbs {
+				sp.Set("mix", mode)
+			}
+			if by != mixHour {
+				sp.Set("mixby", by)
+			}
+			p.SnapParams = sp.Encode()
 		}
 		return "overview", p, nil
 	case viewMovers:

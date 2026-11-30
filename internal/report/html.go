@@ -241,6 +241,10 @@ func DailyHTML(language string, d DailyData, text string, cs []Chart) string {
 		b.WriteString(h2(l.t("Where the traffic went", "流量去向")))
 		b.WriteString(l.costBar(*d.Cost))
 	}
+	if bar := l.mixBar(d.Mix, d.MixBase); bar != "" {
+		b.WriteString(h2(l.t("Traffic composition (what the requests were)", "流量成色（这些请求是什么性质）")))
+		b.WriteString(bar)
+	}
 	if t := l.pathTable(d.DynamicPaths); t != "" {
 		b.WriteString(h2(l.t("Paths that reach the origin most", "回源最多的路径")))
 		b.WriteString(t)

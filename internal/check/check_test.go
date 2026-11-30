@@ -13,6 +13,7 @@ import (
 
 	"github.com/playwjj/flarehound/internal/analyze"
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 	"github.com/playwjj/flarehound/internal/config"
 	"github.com/playwjj/flarehound/internal/notify"
 	"github.com/playwjj/flarehound/internal/report"
@@ -34,6 +35,8 @@ type window struct {
 	uaRows []cfapi.Face
 	// totalAfterSettle, when set, is what a re-read of Total returns.
 	totalAfterSettle int64
+	// The traffic composition's three parts (nil: no rows).
+	mixMain, mixCDN, mixBook map[string]int64
 }
 
 type fakeAPI struct {
@@ -47,6 +50,7 @@ type fakeAPI struct {
 	retention time.Duration
 	now       time.Time
 	firewall  []cfapi.Face
+	mixWhere  []string // the composition queries' filters, in order
 }
 
 func (f *fakeAPI) w(from time.Time) *window {
@@ -116,6 +120,26 @@ func (f *fakeAPI) Top(_ context.Context, _ string, from, _ time.Time, dim string
 	case cfapi.DimClientIPASNBot:
 		return []cfapi.Face{{Name: "66.249.66.1", ASN: 15169, Count: 900, Cat: "Search Engine Crawler"},
 			{Name: "45.13.7.7", ASN: 207990, Count: 300}, {Name: "45.13.7.9", ASN: 207990, Count: 200}}, nil
+	case composition.Dim:
+		f.mu.Lock()
+		f.mixWhere = append(f.mixWhere, fmt.Sprintf("asn=%d %s", flt.ASN, flt.Where))
+		f.mu.Unlock()
+		main, cdn, book := w.mixMain, w.mixCDN, w.mixBook
+		if flt.ASN == 207990 { // the surge's new network: knocking at the wall
+			main, cdn, book = map[string]int64{"403 none": 44_000, "200 dynamic": 100}, map[string]int64{"200 none": 900}, nil
+		}
+		m := cdn
+		switch {
+		case strings.Contains(flt.Where, `userAgent:""`):
+			m = book
+		case strings.Contains(flt.Where, "_notlike"):
+			m = main
+		}
+		var out []cfapi.Face
+		for k, v := range m {
+			out = append(out, cfapi.Face{Name: k, Count: v})
+		}
+		return out, nil
 	case cfapi.DimPath:
 		return []cfapi.Face{{Name: "/rank", Count: w.dynamic / 2}}, nil
 	case cfapi.DimOriginStatus:
@@ -227,6 +251,22 @@ func surge() *window {
 	w := normal()
 	w.total, w.dynamic, w.calls, w.cpu = 152_000, 70_000, 76_000, 6
 	w.asn = append(w.asn, cfapi.Face{Name: "AS207990", ASN: 207990, Count: 45_000})
+	return w
+}
+
+// knocking gives a window a composition: mostly stopped at the wall,
+// the origin's share flat against calm().
+func knocking(w *window) *window {
+	w.mixMain = map[string]int64{"200 dynamic": 10_000, "200 hit": 30_000, "403 none": 100_000, "429 none": 4_000, "301 none": 1_000, "504 none": 50}
+	w.mixCDN = map[string]int64{"200 none": 6_000, "403 none": 900}
+	w.mixBook = map[string]int64{"200 hit": 8_000, "504 miss": 2_000}
+	return w
+}
+
+func calm(w *window) *window {
+	w.mixMain = map[string]int64{"200 dynamic": 10_100, "200 hit": 30_000, "403 none": 20_000, "301 none": 1_000}
+	w.mixCDN = map[string]int64{"200 none": 2_000}
+	w.mixBook = map[string]int64{"200 hit": 8_000}
 	return w
 }
 
@@ -355,8 +395,8 @@ func TestDailyReport(t *testing.T) {
 	out := &sink{}
 	end := time.Date(2026, 11, 17, 8, 0, 0, 0, time.UTC)
 	r := &Runner{API: api, Cfg: cfg, Sender: out, Now: func() time.Time { return end.Add(7 * time.Minute) }}
-	api.windows[end.Add(-48*time.Hour)] = normal()
-	api.windows[end.Add(-24*time.Hour)] = surge()
+	api.windows[end.Add(-48*time.Hour)] = calm(normal())
+	api.windows[end.Add(-24*time.Hour)] = knocking(surge())
 	if err := r.Daily(context.Background(), cfg.Cloudflare.Zones[0]); err != nil {
 		t.Fatal(err)
 	}
@@ -365,7 +405,15 @@ func TestDailyReport(t *testing.T) {
 	}
 	msg := out.msgs[0]
 	t.Logf("daily:\n%s", msg)
-	for _, want := range []string{"FlareHound 日报", "⚠️ 需要关注：", "▶ 出现新的来源网络", "AS207990 45,000 【新】", "例行检查", "登录：70,000 次请求打到源站（上限 0）", "计数口径：FlareHound 统计的请求数约为 Cloudflare 面板的 1.33 倍"} {
+	for _, want := range []string{"FlareHound 日报", "⚠️ 需要关注：", "▶ 出现新的来源网络", "AS207990 45,000 【新】", "例行检查", "登录：70,000 次请求打到源站（上限 0）", "计数口径：FlareHound 统计的请求数约为 Cloudflare 面板的 1.33 倍",
+		// Traffic composition: 151,950 requests after 10,000 bookkeeping
+		// entries; 104,900 walled (403 + 429, furniture 403 included).
+		"流量成色：本日增量主要是敲门声——69% 被墙挡掉，真打源站平稳（-1.0%），不用管。",
+		"真打源站 6.6%、缓存吸收 20%、墙挡掉 69%、挑战往返 3.9%、边缘错误 <0.1%",
+		"- 真打源站 6.6%（前一天 16%）：10,000 次（持平）。源站或 Worker 真正处理",
+		"- 挑战往返 3.9%（前一天 3.2%）：6,000 次（约 3.0 倍）。验证页",
+		"- 不计入以上五项：其他 0.7%（301 1,000；1,000 次）",
+		"Worker 内部记录（没有标识的请求：Worker 自己的缓存读写）10,000 条，已扣除"} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("daily lacks %q:\n%s", want, msg)
 		}
@@ -456,12 +504,36 @@ func TestArchiveAnnotatesAndRecords(t *testing.T) {
 	st := withStore(t, r)
 	zone := cfg.Cloudflare.Zones[0]
 	api.windows[from.Add(-24*time.Hour)] = normal()
-	api.windows[from] = surge()
+	api.windows[from] = knocking(surge())
 	if err := r.Intraday(context.Background(), zone); err != nil {
 		t.Fatal(err)
 	}
 	if len(out.msgs) != 1 || !strings.Contains(out.msgs[0], "whether it came before is not judged yet") {
 		t.Fatalf("got %v", out.msgs)
+	}
+	t.Logf("alert:\n%s", out.msgs[0])
+	// Traffic composition: the new network's own line, the zone's under
+	// the volume finding, and the hour archived with its matrix.
+	for _, want := range []string{"What it was: in this window 97.8% stopped at the wall (403 / 429); reached the origin 0.2%",
+		"what the zone's requests were: reached the origin 6.6%, served from cache 20%, stopped at the wall 69%, challenge round-trips 3.9%, edge errors <0.1%"} {
+		if !strings.Contains(out.msgs[0], want) {
+			t.Errorf("alert lacks %q:\n%s", want, out.msgs[0])
+		}
+	}
+	h, ok, _ := st.HourAt(zone.ZoneID, from)
+	if !ok || !h.Composition.Valid() || h.Composition.Bookkeeping["504 miss"] != 2_000 || !h.Composition.CleanUA {
+		t.Fatalf("hour composition = %+v", h.Composition)
+	}
+	if b := h.Composition.Breakdown(); b.Count[composition.Walled] != 104_900 || b.Bookkeeping != 10_000 {
+		t.Fatalf("breakdown = %+v", b)
+	}
+	zoneQ := strings.Join(api.mixWhere, "\n")
+	for _, want := range []string{`asn=0 AND:[{userAgent_neq:""},{clientRequestPath_notlike:"/cdn-cgi/%"}]`,
+		`asn=0 AND:[{userAgent_neq:""},{clientRequestPath_like:"/cdn-cgi/%"}]`, `asn=0 AND:[{userAgent:""}]`,
+		`asn=207990 AND:[{userAgent_neq:""},{clientRequestPath_notlike:"/cdn-cgi/%"}]`} {
+		if !strings.Contains(zoneQ, want) {
+			t.Errorf("composition queries lack %s:\n%s", want, zoneQ)
+		}
 	}
 	as, _ := st.Alerts(zone.ZoneID, from, from.Add(2*time.Hour))
 	if len(as) != 1 || as[0].Decision != "alert" {

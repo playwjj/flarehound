@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/playwjj/flarehound/internal/analyze"
+	"github.com/playwjj/flarehound/internal/composition"
 	"github.com/playwjj/flarehound/internal/purpose"
 	"github.com/playwjj/flarehound/internal/suggest"
 )
@@ -203,13 +204,17 @@ const leadMax = 5
 // 52x judgement).
 // ratio is the FlareHound/dashboard request ratio (0: not calibrated): a
 // volume is also given as the dashboard would count it.
-func (l lang) lead(b *strings.Builder, fs []analyze.Finding, cur, base analyze.Metrics, was string, ratio float64, names, labels map[int]string, covered map[string]analyze.RuleCover, unreachMin int64) {
+func (l lang) lead(b *strings.Builder, fs []analyze.Finding, cur, base analyze.Metrics, was string, ratio float64, names, labels map[int]string, covered map[string]analyze.RuleCover, unreachMin int64, mix map[string]*composition.Counts) {
 	for i, f := range sortedFindings(fs) {
 		if i == leadMax {
 			b.WriteString(l.t("Also above normal:\n", "其他超出平时范围的指标：\n"))
 		}
 		if i >= leadMax {
-			fmt.Fprintf(b, "- %s\n", l.findingLine(f, ratio, names, labels, covered))
+			line := l.findingLine(f, ratio, names, labels, covered)
+			if m := l.leadMix(f, mix); m != "" {
+				line += l.t("; ", "；") + m
+			}
+			fmt.Fprintf(b, "- %s\n", line)
 			continue
 		}
 		e := l.explain(f, cur, base, was, names, labels)
@@ -220,6 +225,9 @@ func (l lang) lead(b *strings.Builder, fs []analyze.Finding, cur, base analyze.M
 		b.WriteString("\n")
 		if c, ok := covered[f.Key()+"|"+f.Subject]; ok {
 			fmt.Fprintf(b, "  %s\n", strings.TrimLeft(l.coverNote(c), " —"))
+		}
+		if m := l.leadMix(f, mix); m != "" {
+			fmt.Fprintf(b, "  %s\n", l.capital(m))
 		}
 		if f.Rule == analyze.RuleUnreachable {
 			if c := l.unreachableAlert(cur, base, unreachMin); c != "" {
@@ -240,6 +248,18 @@ func dashTerms(f analyze.Finding) bool {
 		return false
 	}
 	return f.Cur > 0
+}
+
+// leadMix is the composition line of a new source: what its requests
+// were (the zone's own composition is in "where it comes from").
+func (l lang) leadMix(f analyze.Finding, mix map[string]*composition.Counts) string {
+	switch f.Rule {
+	case analyze.RuleNewFaceASN, analyze.RuleNewFaceUA:
+		if s := l.mixLine(mix[f.Subject]); s != "" {
+			return l.t("what it was: in this window ", "成色：这段时间 ") + s
+		}
+	}
+	return ""
 }
 
 func sortedFindings(fs []analyze.Finding) []analyze.Finding {

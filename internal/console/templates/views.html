@@ -43,6 +43,18 @@
 {{end}}
 {{if .Trend}}<section class="card"><h2>{{t "trend_title"}}</h2>{{.Trend}}<p class="legend">{{t "trend_note"}}</p></section>{{end}}
 {{if .Chart}}<section class="card"><h2>{{t "last_48h"}}</h2>{{.Chart}}<p class="legend">{{t "hist_legend"}}</p></section>{{end}}
+{{with .Mix}}{{$z := zq $.Zone}}<section class="card mix"><h2>{{t "mix_title"}}</h2>
+<nav class="seg small{{if $.Snapshot}} hide{{end}}">
+  <a href="/?z={{$z}}&amp;mix={{.Mode}}&amp;mixby=hour"{{if eq .By "hour"}} class="on"{{end}}>{{t "mix_by_hour"}}</a>
+  <a href="/?z={{$z}}&amp;mix={{.Mode}}&amp;mixby=day"{{if eq .By "day"}} class="on"{{end}}>{{t "mix_by_day"}}</a>
+  <span class="sep"></span>
+  <a href="/?z={{$z}}&amp;mix=abs&amp;mixby={{.By}}"{{if eq .Mode "abs"}} class="on"{{end}}>{{t "mix_abs"}}</a>
+  <a href="/?z={{$z}}&amp;mix=share&amp;mixby={{.By}}"{{if eq .Mode "share"}} class="on"{{end}}>{{t "mix_share"}}</a>
+</nav>
+{{.SVG}}
+<ul class="mixlegend">{{range .Legend}}<li><i class="sw s-{{.Row}}"></i>{{.Name}} <b>{{.Share}}</b></li>{{end}}</ul>
+<p class="legend">{{tf "mix_latest" .Latest}}{{if lt .Have .Points}} · {{tf "mix_gaps" .Have .Points}}{{end}}</p>
+</section>{{template "how" (t "mix_note")}}{{end}}
 {{template "how" (t "settled_note")}}
 {{template "snapform" .}}
 {{template "foot" .}}{{end}}

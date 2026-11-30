@@ -24,6 +24,7 @@ import (
 
 	"github.com/playwjj/flarehound/internal/analyze"
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 )
 
 // Kind is the granularity of a snapshot.
@@ -49,6 +50,10 @@ type Snapshot struct {
 	TopIPs     []cfapi.Face `json:"top_ips,omitempty"`
 	BlockedIPs []cfapi.Face `json:"blocked_ips,omitempty"`
 	BotIPs     []cfapi.Face `json:"bot_ips,omitempty"`
+	// Composition is the hour's raw edge status × cache status matrix
+	// (traffic composition, v1.27); nil on older hours and when the
+	// query failed — the hour is then left blank, never zero.
+	Composition *composition.Counts `json:"composition,omitempty"`
 }
 
 type Store struct{ db *sql.DB }
@@ -937,6 +942,43 @@ func (s *Store) HourSeries(zone string, from, to time.Time) ([]HourPoint, error)
 			return nil, err
 		}
 		p.From = time.Unix(ts, 0).UTC()
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// MixPoint is one archived hour's traffic composition (Mix nil: the hour
+// has none — archived before v1.27, or the query failed).
+type MixPoint struct {
+	From time.Time
+	Mix  *composition.Counts
+}
+
+// CompositionSeries returns the archived hours with windows starting in
+// [from, to), oldest first, with their composition only (the rest of the
+// snapshot is not decoded).
+func (s *Store) CompositionSeries(zone string, from, to time.Time) ([]MixPoint, error) {
+	rows, err := s.db.Query(`SELECT from_ts, json_extract(data, '$.composition') FROM snapshots
+		WHERE zone = ? AND kind = 'hour' AND from_ts >= ? AND from_ts < ? ORDER BY from_ts`, zone, from.Unix(), to.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []MixPoint
+	for rows.Next() {
+		var ts int64
+		var raw sql.NullString
+		if err := rows.Scan(&ts, &raw); err != nil {
+			return nil, err
+		}
+		p := MixPoint{From: time.Unix(ts, 0).UTC()}
+		if raw.Valid && raw.String != "" {
+			var c composition.Counts
+			_ = json.Unmarshal([]byte(raw.String), &c) // never fails: a damaged value is marked Broken
+			if c.Valid() {
+				p.Mix = &c
+			}
+		}
 		out = append(out, p)
 	}
 	return out, rows.Err()

@@ -25,6 +25,7 @@ import (
 	"github.com/playwjj/flarehound/internal/blockeffect"
 	"github.com/playwjj/flarehound/internal/calibrate"
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 	"github.com/playwjj/flarehound/internal/config"
 	"github.com/playwjj/flarehound/internal/notify"
 	"github.com/playwjj/flarehound/internal/report"
@@ -85,6 +86,7 @@ type Runner struct {
 }
 
 const (
+	mixFaces    = 3  // new sources whose traffic composition an alert reads
 	currentTop  = 10 // Top N of the current window (SPEC 6.5)
 	baselineTop = 25 // "old faces" list
 	settleGrow  = 0.02
@@ -446,6 +448,21 @@ func (r *Runner) attribute(ctx context.Context, zone config.Zone, w, bw schedule
 			}
 			a.FacePaths[f.Subject] = paths
 		}
+		// What this source's requests were (walled, real, …): the line
+		// the watch used to look up by hand. Bounded to a few sources.
+		if len(a.Mix) < mixFaces {
+			m, err := r.mix(ctx, zone, w, composition.Options{ASN: flt.ASN, UserAgent: flt.UserAgent})
+			logErr("face composition", err)
+			if m.Valid() {
+				if a.Mix == nil {
+					a.Mix = map[string]*composition.Counts{}
+				}
+				a.Mix[f.Subject] = m
+			}
+		}
+	}
+	if ex != nil && ex.Composition.Valid() {
+		a.ZoneMix = ex.Composition
 	}
 
 	caps := r.Caps(ctx, zone)
@@ -776,6 +793,15 @@ func (r *Runner) Daily(ctx context.Context, zone config.Zone) error {
 	}
 	d.DynamicPaths, err = r.pathDeltas(ctx, z, w, bw, 5)
 	logErr("dynamic paths", err)
+	// Traffic composition, both days with the same queries. Not measured
+	// means the section is left out — the report is then as before.
+	d.Mix, err = r.mix(ctx, zone, w, composition.Options{})
+	logErr("traffic composition", err)
+	if d.Mix != nil {
+		d.MixBase, err = r.mix(ctx, zone, bw, composition.Options{})
+		logErr("traffic composition (previous day)", err)
+	}
+	d.MixUpPct, d.MixMin = th.DynamicUpPct, th.MinCount
 
 	caps := r.Caps(ctx, zone)
 	if caps.FirewallEnabled {
@@ -835,7 +861,7 @@ func (r *Runner) Daily(ctx context.Context, zone config.Zone) error {
 	}
 
 	if r.Store != nil {
-		snap := store.Snapshot{Metrics: cur, Cache: cacheCur, Firewall: d.Firewall, FirewallNA: d.FirewallNA}
+		snap := store.Snapshot{Metrics: cur, Cache: cacheCur, Firewall: d.Firewall, FirewallNA: d.FirewallNA, Composition: d.Mix}
 		for _, p := range d.DynamicPaths {
 			snap.DynamicPaths = append(snap.DynamicPaths, cfapi.Face{Name: p.Path, Count: p.Cur})
 		}
@@ -1045,6 +1071,9 @@ func (r *Runner) archiveRound(ctx context.Context, zone config.Zone, w, bw sched
 	logErr("cache status", err)
 	snap.DynamicPaths, err = r.API.Top(ctx, z, w.From, w.To, cfapi.DimPath, 10, cfapi.Filter{CacheStatus: "dynamic"})
 	logErr("dynamic paths", err)
+	// Traffic composition: a failure leaves the hour blank on the curve.
+	snap.Composition, err = r.mix(ctx, zone, w, composition.Options{})
+	logErr("traffic composition", err)
 	// Client IPs for the console's IP board: who keeps hitting, hour by
 	// hour. A failure leaves the hour without IPs (shown as a gap).
 	// Verified bots (real Googlebot and the like) are split off so they
@@ -1133,7 +1162,19 @@ func (r *Runner) Backfill(ctx context.Context, zone config.Zone, days int, pace 
 // BackfillPace is the wait per backfilled window: ~1 query per second
 // keeps well inside the GraphQL rate limit.
 func (r *Runner) BackfillPace(zone config.Zone) time.Duration {
-	return time.Duration(5+len(zone.Workers)+len(r.Cfg.PathRules)) * time.Second
+	return time.Duration(5+len(zone.Workers)+len(r.Cfg.PathRules)+r.mixOptions(zone, composition.Options{}).Queries()) * time.Second
+}
+
+// mixOptions completes a composition slice with the zone's setting:
+// on a Worker zone the empty-UA entries are its cache bookkeeping.
+func (r *Runner) mixOptions(zone config.Zone, o composition.Options) composition.Options {
+	o.Workers = len(zone.Workers) > 0
+	return o
+}
+
+// mix reads one window's traffic composition (2–3 queries).
+func (r *Runner) mix(ctx context.Context, zone config.Zone, w schedule.Window, o composition.Options) (*composition.Counts, error) {
+	return composition.Fetch(ctx, r.API, zone.ZoneID, w.From, w.To, r.mixOptions(zone, o))
 }
 
 // archiveWindow fetches one window's headline metrics and archives them
@@ -1143,7 +1184,13 @@ func (r *Runner) archiveWindow(ctx context.Context, zone config.Zone, w schedule
 	if err != nil {
 		return err
 	}
-	if err := r.Store.PutSnapshot(zone.ZoneID, store.Hour, w.From, w.To, store.Snapshot{Metrics: m}); err != nil {
+	snap := store.Snapshot{Metrics: m}
+	// The composition rides along (the curve has no hole where a round
+	// was missed); its failure leaves the hour blank, not the hour missing.
+	if snap.Composition, err = r.mix(ctx, zone, w, composition.Options{}); err != nil {
+		log.Printf("zone %s: archive %s traffic composition: %v", zone.Name, w, err)
+	}
+	if err := r.Store.PutSnapshot(zone.ZoneID, store.Hour, w.From, w.To, snap); err != nil {
 		return err
 	}
 	if err := r.Store.TouchFaces(zone.ZoneID, store.DimUA, m.TopUA, w.From); err != nil {

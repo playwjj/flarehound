@@ -345,3 +345,23 @@ func TestCapabilitiesFirewallFields(t *testing.T) {
 		t.Fatal("no firewall dataset, but a firewall dimension")
 	}
 }
+
+// TestTopTwoDimensions: a grouping by two dimensions names each row by
+// both values ("200 dynamic") — the traffic composition's matrix.
+func TestTopTwoDimensions(t *testing.T) {
+	var q string
+	c := server(t, `{"data":{"viewer":{"zones":[{"httpRequestsAdaptiveGroups":[
+		{"count":5,"dimensions":{"edgeResponseStatus":403,"cacheStatus":"none"}},
+		{"count":9,"dimensions":{"edgeResponseStatus":200,"cacheStatus":"dynamic"}}]}]}}}`, &q)
+	got, err := c.Top(context.Background(), "zone", from, to, DimEdgeStatus+" "+DimCacheStatus, 200,
+		Filter{Where: `AND:[{clientRequestPath_notlike:"/cdn-cgi/%"}]`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(q, "dimensions{edgeResponseStatus cacheStatus}") || !strings.Contains(q, `AND:[{clientRequestPath_notlike:\"/cdn-cgi/%\"}]`) && !strings.Contains(q, `AND:[{clientRequestPath_notlike:"/cdn-cgi/%"}]`) {
+		t.Errorf("query: %s", q)
+	}
+	if len(got) != 2 || got[0] != (Face{Name: "200 dynamic", Count: 9}) || got[1] != (Face{Name: "403 none", Count: 5}) {
+		t.Fatalf("faces = %+v", got)
+	}
+}

@@ -11,7 +11,7 @@ Cloudflare keeps about 31 days of adaptive analytics (firewall events likewise, 
 
 | Table | Holds | Kept |
 |---|---|---|
-| `snapshots` | One row per zone per window (`hour`, and `day` from the daily report): totals plus the full query set as JSON — cache-status split, top dynamic paths, firewall events per rule, and (from v1.14) the top 50 client IPs with their ASN, Cloudflare-verified bot addresses apart (from v1.14.1), and the top 50 IPs stopped at the edge | Hourly: `archive.hourly_retention_days` (default 400, min 30); daily: forever |
+| `snapshots` | One row per zone per window (`hour`, and `day` from the daily report): totals plus the full query set as JSON — cache-status split, top dynamic paths, firewall events per rule, and (from v1.14) the top 50 client IPs with their ASN, Cloudflare-verified bot addresses apart (from v1.14.1), and the top 50 IPs stopped at the edge; from v1.27 the raw edge status × cache status matrix of the [traffic composition](composition.md) | Hourly: `archive.hourly_retention_days` (default 400, min 30); daily: forever |
 | `faces` | First and last time each UA / ASN appeared in any Top list, and its peak count | Until not seen for `hourly_retention_days` (v1.18; forever before) |
 | `alerts` | Every message-producing decision: window, decision, fingerprint, findings | `hourly_retention_days` (v1.18; forever before) |
 | `block_events` | Audit log of [blocking](blocking.md): block, unblock, expire | Forever |
@@ -41,8 +41,8 @@ flarehound -config config.json -backfill 28
 
 - `N` is 1–30 days (Cloudflare keeps ~31).
 - Windows already archived are skipped, so it is safe to re-run.
-- Backfilled windows contain the core metrics and Top lists only.
-- Pacing: about one query per second; each window costs `5 + number of Workers + number of path_rules` queries, so expect about an hour per zone for 28 days. The log prints the estimate and progress.
+- Backfilled windows contain the core metrics, Top lists and (from v1.27) the [traffic composition](composition.md).
+- Pacing: about one query per second; each window costs `5 + number of Workers + number of path_rules` queries, plus 2 for the composition (3 on a Worker zone),, so expect about an hour per zone for 28 days. The log prints the estimate and progress.
 
 ### Automatic gap repair
 
@@ -51,7 +51,7 @@ Each round archives the hour it evaluates. If a round did not run (process stopp
 - **Newest first**, at most **48 hours per round** and about 8 minutes, paced like `-backfill`, after the round's own message. A longer outage heals over the following rounds.
 - **The newest 2 hours are left alone**: their analytics may still be arriving; the rounds and the next repairs take them.
 - **Not beyond what the plan keeps**: the zone's request-analytics retention is read with its capabilities, and older hours are not tried.
-- **Core metrics only**, the same queries as a round (totals, origin errors, Top UA / ASN) — no IP board or path breakdown, like backfilled hours. Alerts are never reconstructed: a gap has no alert history.
+- **Core metrics only**, the same queries as a round (totals, origin errors, Top UA / ASN) and the [traffic composition](composition.md) — no IP board or path breakdown, like backfilled hours. Alerts are never reconstructed: a gap has no alert history.
 - The log says `archive gaps filled: N window(s), … ; M left for the next rounds`; `flarehound doctor` shows how many hours are missing per zone. `"gap_repair_days": 0` turns it off; older gaps: `-backfill`.
 
 The watch also schedules its rounds against the wall clock (checked every 30 seconds), so after the host wakes up the overdue round runs within half a minute instead of up to an interval late.

@@ -17,6 +17,7 @@ import (
 	"github.com/playwjj/flarehound/internal/block"
 	"github.com/playwjj/flarehound/internal/calibrate"
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 	"github.com/playwjj/flarehound/internal/geoip"
 	"github.com/playwjj/flarehound/internal/schedule"
 	"github.com/playwjj/flarehound/internal/state"
@@ -509,7 +510,7 @@ func Intraday(language string, d IntradayData) string {
 			"增量被缓存挡住了：需要源站处理的请求 %s，CPU 和源站报错都正常——源站和 Worker 没有压力。观察即可，无需处理。\n\n"), l.pct(d.Severity.DynPct))
 	}
 	was := l.t("same hour yesterday", "昨日同时段")
-	l.lead(&b, d.Findings, d.Cur, d.Base, was, d.DashRatio, d.Attr.ASNNames, d.Attr.ASNLabels, d.Attr.Covered, d.UnreachableMin)
+	l.lead(&b, d.Findings, d.Cur, d.Base, was, d.DashRatio, d.Attr.ASNNames, d.Attr.ASNLabels, d.Attr.Covered, d.UnreachableMin, d.Attr.Mix)
 	l.twoWindows(&b, d.Cur, d.Base, was, d.UnreachableMin)
 	if d.Long != nil {
 		fmt.Fprintf(&b, l.t("- normal level over the last 4 weeks, same hour (%d samples): requests %s, origin requests %s, origin errors %s — every volume signal above is above this too\n",
@@ -521,6 +522,9 @@ func Intraday(language string, d IntradayData) string {
 	var attr []string
 	if len(a.CacheCur) > 0 {
 		attr = append(attr, l.costLine(analyze.SplitCost(a.CacheCur, a.CacheBase)))
+	}
+	if s := l.mixSummary(a.ZoneMix.Breakdown()); s != "" {
+		attr = append(attr, l.t("what the zone's requests were: ", "全站成色：")+s)
 	}
 	if len(a.DynamicPaths) > 0 {
 		var ps []string
@@ -729,6 +733,13 @@ type DailyData struct {
 	// HideStatus leaves out the system-status block (plan limits, archive,
 	// counting basis): it is said when it changes and weekly (StatusKey).
 	HideStatus bool
+	// Mix / MixBase are the traffic composition of the day and the day
+	// before (nil: not measured — the section is left out). MixUpPct and
+	// MixMin are the report's existing line for "real rose"
+	// (thresholds.dynamic_up_pct, min_count).
+	Mix, MixBase *composition.Counts
+	MixUpPct     float64
+	MixMin       int64
 }
 
 // Daily renders the daily report.
@@ -754,6 +765,7 @@ func Daily(language string, d DailyData) string {
 	}
 	fmt.Fprintf(&b, "%s %s\n", l.t("Window", "时间"), l.window(d.Window, d.Loc))
 	b.WriteString(l.purposeShifts(d.Purpose))
+	b.WriteString(l.mixVerdict(d))
 	b.WriteString("\n")
 
 	if !d.ActiveSince.IsZero() {
@@ -765,7 +777,7 @@ func Daily(language string, d DailyData) string {
 	if d.Calibration != nil {
 		ratio = d.Calibration.Requests
 	}
-	l.lead(&b, d.Findings, d.Cur, d.Base, was, ratio, d.ASNNames, d.ASNLabels, d.Covered, d.UnreachableMin)
+	l.lead(&b, d.Findings, d.Cur, d.Base, was, ratio, d.ASNNames, d.ASNLabels, d.Covered, d.UnreachableMin, nil)
 
 	if len(d.BlockEffects) > 0 {
 		b.WriteString(l.t("Blocks made in the window and what they did (the hour before vs the hour after):\n",
@@ -783,6 +795,7 @@ func Daily(language string, d DailyData) string {
 	if d.Cost != nil {
 		fmt.Fprintf(&b, "- %s\n", l.costLine(*d.Cost))
 	}
+	l.mixSection(&b, d.Mix, d.MixBase)
 
 	if len(d.DynamicPaths) > 0 {
 		b.WriteString("\n" + l.t("Paths that reach the origin most:\n", "回源最多的路径（需要源站处理）：\n"))

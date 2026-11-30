@@ -278,6 +278,7 @@ func runDoctor(ctx context.Context, cfg *config.Config, cfgPath string, out io.W
 				}
 				d.ok("archive %s: %d hourly + %d daily snapshots, %s; %d alerts recorded", z.Name, s.Hours, s.Days, span, s.Alerts)
 				doctorGaps(d, st, cfg, z, zoneCaps[z.ZoneID], now)
+				doctorComposition(d, st, cfg, z, now)
 				doctorMaturity(d, st, cfg, z)
 			}
 			st.Close()
@@ -318,6 +319,35 @@ func doctorGaps(d *doctorOut, st *store.Store, cfg *config.Config, z config.Zone
 		d.warn("archive gaps %s: %d window(s) missing in the last %.0f days (newest %s) — rounds refill them, up to 48 per round; a host that sleeps or stops leaves these",
 			z.Name, len(gaps), span.Hours()/24, gaps[0].From.In(cfg.Location).Format("01-02 15:04"))
 	}
+}
+
+// doctorComposition says whether the archived hours carry the traffic
+// composition (v1.27): the newest hour, and how many of the last 7 days'.
+// Hours without it are blank on the curve; the feature is otherwise off.
+func doctorComposition(d *doctorOut, st *store.Store, cfg *config.Config, z config.Zone, now time.Time) {
+	to := now.Truncate(time.Hour).Add(time.Hour)
+	pts, err := st.CompositionSeries(z.ZoneID, to.Add(-7*24*time.Hour), to)
+	if err != nil {
+		d.bad("traffic composition %s: %v", z.Name, err)
+		return
+	}
+	if len(pts) == 0 {
+		return
+	}
+	have := 0
+	for _, p := range pts {
+		if p.Mix != nil {
+			have++
+		}
+	}
+	last := pts[len(pts)-1]
+	at := last.From.In(cfg.Location).Format("01-02 15:04")
+	if last.Mix == nil {
+		d.warn("traffic composition %s: the newest archived hour (%s) has none; %d of %d archived hours in the last 7 days carry it — hours without it stay blank on the curve (rounds and gap repair record it from v1.27 on)",
+			z.Name, at, have, len(pts))
+		return
+	}
+	d.ok("traffic composition %s: newest archived hour (%s) has it; %d of %d archived hours in the last 7 days carry it", z.Name, at, have, len(pts))
 }
 
 // doctorMaturity shows, per zone, how many measured same-hour samples

@@ -5,6 +5,7 @@
   --ok: #2b8a3e; --watch: #b07a00; --alert: #c92a2a; --na: #868e96;
   --ok-bg: #ebfbee; --watch-bg: #fff6db; --alert-bg: #ffecec; --info-bg: #e7f0fd;
   --l-total: #1c63c7; --l-dyn: #d9480f; --band: rgba(28, 99, 199, .12); --median: #6c7a8a; --grid: #e9ecef;
+  --s-real: #e8590c; --s-cached: #2f9e44; --s-challenge: #7950f2; --s-walled: #1c7ed6; --s-error: #e03131; --s-other: #adb5bd;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -13,6 +14,7 @@
     --ok: #51cf66; --watch: #fcc419; --alert: #ff6b6b; --na: #868e96;
     --ok-bg: #16301d; --watch-bg: #33290c; --alert-bg: #3a1a1a; --info-bg: #18273d;
     --l-total: #74a9f5; --l-dyn: #ff8a4c; --band: rgba(116, 169, 245, .16); --median: #8c99a8; --grid: #252c34;
+    --s-real: #ff922b; --s-cached: #51cf66; --s-challenge: #9775fa; --s-walled: #4dabf7; --s-error: #ff6b6b; --s-other: #5c636b;
   }
 }
 * { box-sizing: border-box; }
@@ -115,6 +117,16 @@ svg.chart .tick { stroke-width: 1.5; stroke: var(--muted); opacity: .6; }
 svg.chart .ev-alert, svg.chart .ev-block { stroke: var(--alert); }
 svg.chart .ev-recovered, svg.chart .ev-unblock, svg.chart .ev-expire { stroke: var(--ok); }
 svg.chart .ev-rule { stroke: var(--watch); }
+svg.chart .s-real, .sw.s-real { fill: var(--s-real); background: var(--s-real); }
+svg.chart .s-cached, .sw.s-cached { fill: var(--s-cached); background: var(--s-cached); }
+svg.chart .s-challenge, .sw.s-challenge { fill: var(--s-challenge); background: var(--s-challenge); }
+svg.chart .s-walled, .sw.s-walled { fill: var(--s-walled); background: var(--s-walled); }
+svg.chart .s-error, .sw.s-error { fill: var(--s-error); background: var(--s-error); }
+svg.chart .s-other, .sw.s-other { fill: var(--s-other); background: var(--s-other); }
+svg.chart.stack polygon { stroke: var(--card); stroke-width: .5; }
+.mix nav.seg .sep { flex: none; width: .6rem; }
+ul.mixlegend { list-style: none; padding: 0; margin: .5rem 0 0; display: flex; flex-wrap: wrap; gap: .2rem 1rem; font-size: .82rem; }
+ul.mixlegend .sw { display: inline-block; width: .7rem; height: .7rem; border-radius: 2px; margin-right: .35rem; vertical-align: -.05rem; }
 
 pre.report { white-space: pre-wrap; word-break: break-word; background: var(--bg); border-radius: 8px; padding: .8rem; font-size: .8rem; }
 code.secret { font-size: 1rem; letter-spacing: .05em; background: var(--bg); padding: .1rem .4rem; border-radius: 4px; }

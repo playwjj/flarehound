@@ -24,6 +24,7 @@ type Archive interface {
 	HourAt(zone string, from time.Time) (store.Window, bool, error)
 	SameHourSnapshots(zone string, from, to time.Time, days int) ([]store.Snapshot, error)
 	HourSeries(zone string, from, to time.Time) ([]store.HourPoint, error)
+	CompositionSeries(zone string, from, to time.Time) ([]store.MixPoint, error)
 	HourSnapshots(zone string, from, to time.Time) ([]store.HourSnapshot, error)
 	FacesSince(zone, dim string, since time.Time, limit int) ([]store.FaceRecord, error)
 	OldestFace(zone, dim string) (time.Time, error)

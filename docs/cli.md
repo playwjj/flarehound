@@ -36,6 +36,7 @@ flarehound -config config.json -backfill 28
 | `audit` | read | [WAF audit](audit.md) |
 | `calibrate [--days 7]` | read | [Calibration](archive.md#calibration) |
 | `purpose [--hours 24] [--asn N]` | read | [Traffic by purpose](purpose.md) for the zone or one network's slice, against the same hours a day earlier |
+| `composition [--hours 24 | --date YYYY-MM-DD] [--asn N] [--ua TEXT] [--path P[,P…]]` | read | [Traffic composition](composition.md) for the zone or a slice (network, user agent, paths), against the same window a day earlier |
 | `simulate --expr EXPR [--action block|challenge] [--days 7|1] [--date YYYY-MM-DD] [--before N] [--json]` | read | [Rule simulator](simulator.md) — replay a draft rule against recent traffic; changes nothing |
 | `block <ip|asn|country|ua> <value> […]` | write | [Blocking](blocking.md) |
 | `unblock <ip|asn|country|ua> <value> [--yes]` | write | [Blocking](blocking.md) |
@@ -59,7 +60,7 @@ Run it first after installing. It prints, read-only:
 - the version and whether the configuration validates; configured channels; whether a heartbeat URL is set;
 - per zone: analytics reachable (with the last hour's request count), the plan's capabilities (ASN breakdown, firewall events and how long they are kept, how long request analytics are kept), Worker metrics;
 - a **capability matrix** — hourly watch, WAF audit, rule simulator (ASN dimension, country, referer host, firewall events for net new, rule position, `$lists`), calibration, one-click blocking, rule changes, cache rules — each ✓ or ✗ **with the missing permission named**;
-- the last evaluated window, any open anomaly, the next hourly round and daily report, the heartbeat age, the archive span, the hours missing from the archive that [gap repair](archive.md#automatic-gap-repair) will refill, the measured samples behind each newer metric's baseline (and how many days a line still accumulating has to go), and pending outbox messages;
+- the last evaluated window, any open anomaly, the next hourly round and daily report, the heartbeat age, the archive span, the hours missing from the archive that [gap repair](archive.md#automatic-gap-repair) will refill, whether the archived hours carry the [traffic composition](composition.md) (the newest hour, and how many of the last 7 days'), the measured samples behind each newer metric's baseline (and how many days a line still accumulating has to go), and pending outbox messages;
 - **storage**: what the data directory holds — `archive.db` (and its WAL) with the oldest hourly snapshot and whether large prunes return space to the disk, `console.db`, the JSONL file and its rotated copies, the `charts/` PNGs (count, size, oldest) — so a slow build-up is visible;
 - the [IP location](configuration.md#geoip) library: loaded (type, build date, file date, networks), not found (the feature is off — not a problem), or present but unusable (✗).
 
@@ -89,7 +90,8 @@ Positional arguments come first, flags after them: `flarehound block asn 207990 
 | `--last` | off | `rules move` | Move to the end. |
 | `--disabled` | off | `rules add` | Create the rule disabled. |
 | `--enabled true|false` | — | `rules edit` | Enable or disable. |
-| `--path PATTERN` | — | `ratelimit add`, `cache add`, `rules add` | Path pattern with `*` wildcard, turned into an expression when `--expr` is not given. |
+| `--path PATTERN` | — | `ratelimit add`, `cache add`, `rules add`, `composition` | Path pattern with `*` wildcard, turned into an expression when `--expr` is not given. `composition`: comma-separated patterns, ORed. |
+| `--ua TEXT` | — | `composition` | One user agent's slice (exact match). |
 | `--requests N` | `20` | `ratelimit add` | Requests per period per IP. |
 | `--period SECONDS` | `10` | `ratelimit add` | Counting period. |
 | `--timeout SECONDS` | `10` | `ratelimit add` | Mitigation timeout. |

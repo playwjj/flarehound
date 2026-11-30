@@ -135,6 +135,7 @@ Path patterns become expressions as follows: `/x` → `http.request.uri.path eq 
 Sent every day (it is a scheduled report, not an alert). The second line is "✅ All normal" or "⚠️ Needs a look: …", followed by one block per finding (title, numbers, meaning, next step), as in the alert.
 
 - Last 24 h vs. the previous day: the same signals as the hourly watch (without the state machine), the cache split, the paths that reach the origin most.
+- **Traffic composition** (v1.27): what the requests were — reached the origin, served from cache, stopped at the wall, challenge round-trips, edge errors — as shares with counts and the previous day, plus a conclusion line when the extra traffic is mostly knocking at the door or the origin's row rose past the report's line. See [Traffic composition](composition.md).
 - Main source networks and main clients with new ones marked `[new]`; verified crawlers and fake crawlers.
 - **Routine checks:**
     - firewall events by rule (with rule names) and the IPs most often blocked or challenged — or "unavailable" on plans without the dataset, never 0;

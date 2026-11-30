@@ -16,6 +16,7 @@ import (
 
 	"github.com/playwjj/flarehound/internal/analyze"
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 	"github.com/playwjj/flarehound/internal/config"
 	"github.com/playwjj/flarehound/internal/report"
 	"github.com/playwjj/flarehound/internal/store"
@@ -173,6 +174,12 @@ func fillArchive(t *testing.T, st *store.Store, now time.Time) time.Time {
 			TopUA:  []cfapi.Face{{Name: "Mozilla/5.0 Chrome", Count: 6000}, {Name: "Safari", Count: 3000}, {Name: "OldBot", Count: 500}},
 			TopASN: []cfapi.Face{{Name: "AS15169", ASN: 15169, Count: 4000}, {Name: "AS7922", ASN: 7922, Count: 3000}}},
 			DynamicPaths: []cfapi.Face{{Name: "/search", Count: 900}, {Name: "/p/1", Count: 300}}}
+		// The last day and a half carry a composition, but for one hour
+		// (a failed query): the curve has a hole there.
+		if h <= 36 && h != 10 {
+			snap.Composition = &composition.Counts{Main: map[string]int64{"200 dynamic": 2000, "200 hit": 6000, "403 none": 1500, "404 none": 300},
+				Furniture: map[string]int64{"200 none": 200}}
+		}
 		if err := st.PutSnapshot(zoneID, store.Hour, from, from.Add(time.Hour), snap); err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +188,9 @@ func fillArchive(t *testing.T, st *store.Store, now time.Time) time.Time {
 	cur := store.Snapshot{Metrics: analyze.Metrics{Total: 25000, Dynamic: 9000, Origin5xx: 4,
 		TopUA:  []cfapi.Face{{Name: "Crawler/1.0", Count: 14000}, {Name: "Mozilla/5.0 Chrome", Count: 6100}, {Name: "Safari", Count: 2900}},
 		TopASN: []cfapi.Face{{Name: "AS207990", ASN: 207990, Count: 15000}, {Name: "AS15169", ASN: 15169, Count: 4100}}},
-		DynamicPaths: []cfapi.Face{{Name: "/search", Count: 7000}, {Name: "/p/1", Count: 280}}}
+		DynamicPaths: []cfapi.Face{{Name: "/search", Count: 7000}, {Name: "/p/1", Count: 280}},
+		Composition: &composition.Counts{Main: map[string]int64{"200 dynamic": 2100, "200 hit": 6000, "403 none": 16500, "404 none": 300},
+			Furniture: map[string]int64{"200 none": 100}}}
 	if err := st.PutSnapshot(zoneID, store.Hour, latest, latest.Add(time.Hour), cur); err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +395,8 @@ func TestServerFlow(t *testing.T) {
 
 	// Every page renders.
 	for _, p := range []string{"/", "/movers", "/movers?dim=asn", "/movers?dim=path", "/faces", "/faces?days=30",
-		"/history", "/history?range=24h", "/history?range=30d&end=2026-01-01", "/audit", "/blocks", "/account", "/users"} {
+		"/history", "/history?range=24h", "/history?range=30d&end=2026-01-01", "/audit", "/blocks", "/account", "/users",
+		"/?mix=share", "/?mixby=day", "/?mix=share&mixby=day", "/?mix=bogus&mixby=bogus"} {
 		code, body, _ := c.do("GET", p, nil, nil)
 		if code != http.StatusOK {
 			t.Fatalf("GET %s: %d\n%s", p, code, body)
@@ -394,6 +404,19 @@ func TestServerFlow(t *testing.T) {
 		if strings.Contains(body, "%!") {
 			t.Fatalf("GET %s: broken format verb in page:\n%s", p, body)
 		}
+	}
+	// The composition curve: on the zone home, the newest hour's shares
+	// in the legend, the hole reported, both views reachable.
+	_, body, _ = c.do("GET", "/", nil, nil)
+	for _, want := range []string{"What the requests were", `class="chart stack"`, `class="s-walled"`, "stopped at the wall <b>66.0%</b>",
+		"reached the origin <b>8.4%</b>", "points measured", "mix=share&amp;mixby=hour"} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("overview lacks %q", want)
+		}
+	}
+	_, body, _ = c.do("GET", "/?mix=share&mixby=day", nil, nil)
+	if !strings.Contains(body, ">100%</text>") || !strings.Contains(body, "30 days, by day</a>") {
+		t.Fatal("share-by-day view not rendered")
 	}
 	_, body, _ = c.do("GET", "/movers", nil, nil)
 	if !strings.Contains(body, "Crawler/1.0") {

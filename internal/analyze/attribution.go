@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/playwjj/flarehound/internal/cfapi"
+	"github.com/playwjj/flarehound/internal/composition"
 )
 
 // Attribution is the breakdown that must precede any conclusion
@@ -40,6 +41,11 @@ type Attribution struct {
 	// absent from the map has never been seen before.
 	FaceHistory map[string]FaceSeen `json:"face_history,omitempty"`
 	Unsettled   []string            `json:"unsettled,omitempty"` // collapse rules held back: data still arriving
+	// Mix is the traffic composition of each new face (finding Subject)
+	// in the window; ZoneMix the whole zone's (the archived hour). nil:
+	// not measured — the alert then says nothing about it.
+	Mix     map[string]*composition.Counts `json:"mix,omitempty"`
+	ZoneMix *composition.Counts            `json:"zone_mix,omitempty"`
 }
 
 // FaceHistoryMinDays is the archive depth below which "never seen

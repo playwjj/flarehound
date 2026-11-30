@@ -11,7 +11,7 @@ Cloudflare 只保留约 31 天的 adaptive 分析数据（防火墙事件同样�
 
 | 表 | 内容 | 保留期 |
 |---|---|---|
-| `snapshots` | 每个 zone 每个窗口一行（`hour`，以及来自日报的 `day`）：总量加上以 JSON 保存的完整查询集——缓存状态拆分、Top dynamic 路径、按规则的防火墙事件，以及（自 v1.14 起）Top 50 客户端 IP 及其 ASN、单独列出的 Cloudflare 已验证机器人地址（自 v1.14.1 起），和在边缘被拦下的 Top 50 IP | 小时：`archive.hourly_retention_days`（默认 400，最少 30）；日：永久 |
+| `snapshots` | 每个 zone 每个窗口一行（`hour`，以及来自日报的 `day`）：总量加上以 JSON 保存的完整查询集——缓存状态拆分、Top dynamic 路径、按规则的防火墙事件，以及（自 v1.14 起）Top 50 客户端 IP 及其 ASN、单独列出的 Cloudflare 已验证机器人地址（自 v1.14.1 起），和在边缘被拦下的 Top 50 IP；自 v1.27 起还有[流量成色](composition.md)的原始「边缘状态码 × 缓存状态」矩阵 | 小时：`archive.hourly_retention_days`（默认 400，最少 30）；日：永久 |
 | `faces` | 每个 UA / ASN 在任意 Top 榜中首次和最近出现的时间，及其峰值计数 | 直到 `hourly_retention_days` 内未再出现（v1.18；此前为永久） |
 | `alerts` | 每个产生了消息的决策：窗口、决策、指纹、发现 | `hourly_retention_days`（v1.18；此前为永久） |
 | `block_events` | [一键封锁](blocking.md) 的审计日志：封锁、解封、到期 | 永久 |
@@ -41,8 +41,8 @@ flarehound -config config.json -backfill 28
 
 - `N` 为 1–30 天（Cloudflare 保留约 31 天）。
 - 已归档的窗口会被跳过，因此可以放心重复运行。
-- 回填的窗口只包含核心指标和 Top 榜。
-- 节奏：大约每秒一次查询；每个窗口需要 `5 + Worker 数量 + path_rules 数量` 次查询，所以 28 天大约每个 zone 需要一小时。日志会打印预估时间和进度。
+- 回填的窗口只包含核心指标、Top 榜和（自 v1.27 起）[流量成色](composition.md)。
+- 节奏：大约每秒一次查询；每个窗口需要 `5 + Worker 数量 + path_rules 数量` 次查询，成色另加 2 次（Worker 站点 3 次），所以 28 天大约每个 zone 需要一小时。日志会打印预估时间和进度。
 
 ### 自动补缺 {#gap-repair}
 
@@ -51,7 +51,7 @@ flarehound -config config.json -backfill 28
 - **从最新的开始补**，每轮最多 **48 小时**、约 8 分钟，节奏和 `-backfill` 一样，并且在本轮的消息发出之后才补。停机更久的，后面几轮会陆续补齐。
 - **最近 2 小时不补**：那段数据可能还没到齐，留给正常轮次和之后的补缺。
 - **不超出套餐的保留期**：读取 zone 能力时一并读取请求分析数据的保留时长，更早的小时不会去试。
-- **只补核心指标**，和正常轮次同一组查询（总量、源站错误、Top UA / ASN）——和回填的一样，没有 IP 榜和路径拆分。告警不会被重建：空缺时段就是没有告警记录。
+- **只补核心指标**，和正常轮次同一组查询（总量、源站错误、Top UA / ASN）及[流量成色](composition.md)——和回填的一样，没有 IP 榜和路径拆分。告警不会被重建：空缺时段就是没有告警记录。
 - 日志会打印 `archive gaps filled: N window(s), … ; M left for the next rounds`；`flarehound doctor` 会显示每个 zone 还缺多少小时。`"gap_repair_days": 0` 可关闭；更早的空缺请用 `-backfill`。
 
 看守的轮次也改为按墙上时钟调度（每 30 秒核对一次），主机醒来后，过期的那一轮会在半分钟内运行，而不是最多晚一个间隔。
